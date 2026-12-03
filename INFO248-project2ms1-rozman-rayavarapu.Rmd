@@ -1,7 +1,7 @@
 ---
 author: "Simon Rozman and Nitish Rayavarapu"
 title: "Horsepower, Vehicle Characteristics and Fuel Economy of Cars"
-date: "2026-11-11"
+date: "2026-12-02"
 output:
   pdf_document:
     number_sections: true
@@ -10,9 +10,16 @@ output:
 # all library load statements here
 library(knitr)
 library(ggplot2)
+library(car)
+library(lmtest)
+library(sandwich)
+library(randomForest)
 
 r.version <- "4.3.2"
 seed.val <- 123456
+
+# show empty cells instead of NA in tables
+options(knitr.kable.NA = "")
 
 # Descriptive statistics table for a numeric variable, rounded to the hundredth
 desc.tbl <- function(x) {
@@ -82,7 +89,7 @@ hist(data.df$mpg, freq = FALSE, breaks = 15,
 lines(density(data.df$mpg), lwd = 2)
 ```
 
-The descriptive statistics are in table 1. The mean of 23.45 miles per gallon is a little above the median of 22.75. Fuel economy ranges from 9 to 46.6 miles per gallon, and the standard deviation is 7.81.
+The descriptive statistics are in table 1. The mean of 23.45 miles per gallon is a little above the median of 22.75, which reflects the right tail. Fuel economy ranges from 9 to 46.6 miles per gallon, and the standard deviation is 7.81.
 
 ```{r echo=FALSE}
 kable(desc.tbl(data.df$mpg),
@@ -91,16 +98,280 @@ kable(desc.tbl(data.df$mpg),
 
 The skew is fairly mild, so we do not expect it to be a big problem for linear regression with a sample of 392 cars. We will still check the residuals of our fitted models for any patterns or non-constant variance.
 
+\newpage
+
+## Size and Power Variables
+
+Horsepower is the main predictor in our research question. Its distribution is shown in figure 2.
+
+```{r echo=FALSE, fig.cap="Distribution of horsepower.", fig.width=6, fig.height=3.5, fig.align="center"}
+hist(data.df$horsepower, freq = FALSE, breaks = 15,
+     main = "", xlab = "Horsepower", ylab = "Density")
+lines(density(data.df$horsepower), lwd = 2)
+```
+
+```{r echo=FALSE}
+kable(desc.tbl(data.df$horsepower), caption = "Horsepower descriptive statistics")
+```
+
+Horsepower is right-skewed. Most cars have between 75 and 126 horsepower, but a smaller group of large cars goes up to 230. The mean of 104.47 is well above the median of 93.5 because of this long right tail.
+
+\newpage
+
+Figure 3 plots fuel economy against horsepower.
+
+```{r echo=FALSE, fig.cap="Fuel economy vs. horsepower.", fig.width=6, fig.height=3.5, fig.align="center"}
+plot(data.df$horsepower, data.df$mpg, pch = 20,
+     xlab = "Horsepower", ylab = "Fuel economy (miles per gallon)")
+```
+
+There is a strong negative relationship between horsepower and fuel economy (correlation of -0.78). The relationship is not a straight line: miles per gallon drops quickly as horsepower goes up to about 130, and then it levels off for most powerful cars.
+
+\newpage
+
+Weight is shown in figure 4 and table 3.
+
+```{r echo=FALSE, fig.cap="Distribution of weight.", fig.width=6, fig.height=3.5, fig.align="center"}
+hist(data.df$weight, freq = FALSE, breaks = 15,
+     main = "", xlab = "Weight (pounds)", ylab = "Density")
+lines(density(data.df$weight), lwd = 2)
+```
+
+```{r echo=FALSE}
+kable(desc.tbl(data.df$weight), caption = "Weight descriptive statistics (pounds)")
+```
+
+Weight is slightly right-skewed, ranging from 1613 to 5140 pounds. The mean of 2977.58 pounds is a little above the median of 2803.5 pounds.
+
+\newpage
+
+Displacement is shown in figure 5 and table 4.
+
+```{r echo=FALSE, fig.cap="Distribution of engine displacement.", fig.width=6, fig.height=3.5, fig.align="center"}
+hist(data.df$displacement, freq = FALSE, breaks = 15,
+     main = "", xlab = "Displacement (cubic inches)", ylab = "Density")
+lines(density(data.df$displacement), lwd = 2)
+```
+
+```{r echo=FALSE}
+kable(desc.tbl(data.df$displacement),
+      caption = "Engine displacement descriptive statistics (cubic inches)")
+```
+
+Displacement is strongly right-skewed and has more than one peak. Most cars have small engines of around 100 to 150 cubic inches, and there is a second group of large engines between about 300 and 400 cubic inches. The mean of 194.41 is much higher than the median of 151.
+
+\newpage
+
+The number of cylinders only takes five values, so we plotted the number of cars at each value.
+
+```{r echo=FALSE, fig.cap="Distribution of the number of cylinders.", fig.width=6, fig.height=3.5, fig.align="center"}
+cyl.counts <- table(data.df$cylinders)
+bp <- barplot(cyl.counts, ylim = c(0, 230),
+              xlab = "Number of cylinders", ylab = "Number of cars")
+text(bp, cyl.counts, labels = cyl.counts, pos = 3)
+```
+
+```{r echo=FALSE}
+kable(count.tbl(data.df$cylinders), col.names = c("Cylinders", "Count", "Percent (%)"),
+      caption = "Cars by number of cylinders")
+```
+
+About half of the cars (50.77%) have four cylinders, followed by eight cylinders (26.28%) and six cylinders (21.17%). Only 4 cars have three cylinders and 3 cars have five cylinders, so these two levels rest on very few observations.
+
+\newpage
+
+## Other Vehicle Variables
+
+Figure 7 shows fuel economy for each model year.
+
+```{r echo=FALSE, fig.cap="Fuel economy by model year.", fig.width=6, fig.height=3.5, fig.align="center"}
+boxplot(mpg ~ model_year, data = data.df,
+        xlab = "Model year (70 = 1970)", ylab = "Fuel economy (miles per gallon)")
+```
+
+Fuel economy goes up over time. The average car got 17.69 miles per gallon in 1970 and 33.80 miles per gallon in 1980. The increase is not perfectly steady, with small dips in 1972, 1973 and 1975, but the overall trend is clearly upward.
+
+Part of this trend comes from cars getting smaller and lighter, which is measured in our data. But some of it probably come from factors that are not in the data set. Over this period, car makers added better technology, such as electronic control of engine functions and more precise machining and engine design, which made engines more efficient. Federal fuel economy standards were also passed in 1975 and required new passenger cars to average 18 miles per gallon starting with model year 1978, rising to 20 miles per gallon in 1980 [2]. 
+
+\newpage
+
+Origin is the only categorical predictor.
+
+```{r echo=FALSE, fig.cap="Distribution of origin.", fig.width=6, fig.height=3.5, fig.align="center"}
+org.counts <- table(data.df$origin)
+bp <- barplot(org.counts, ylim = c(0, 280),
+              xlab = "Origin", ylab = "Number of cars")
+text(bp, org.counts, labels = org.counts, pos = 3)
+```
+
+```{r echo=FALSE}
+kable(count.tbl(data.df$origin), col.names = c("Origin", "Count", "Percent (%)"),
+      caption = "Cars by origin")
+```
+
+Most of the cars (62.50%) were made in the USA, with the rest split between Japan (20.15%) and Europe (17.35%).
+
+\newpage
+
+To see how strongly origin is related to fuel economy, we plotted fuel economy for each origin in figure 9.
+
+```{r echo=FALSE, fig.cap="Fuel economy by origin.", fig.width=6, fig.height=3.5, fig.align="center"}
+boxplot(mpg ~ origin, data = data.df,
+        xlab = "Origin", ylab = "Fuel economy (miles per gallon)")
+```
+
+Cars from the USA have much lower fuel economy (mean of 20.03 miles per gallon) than cars from Europe (27.60) and Japan (30.45). We ran a one-way ANOVA to test whether the mean fuel economy is the same for all three origins.
+
+```{r echo=FALSE}
+aov.fit <- aov(mpg ~ origin, data = data.df)
+kable(summary(aov.fit)[[1]], digits = 2, caption = "One-way ANOVA of fuel economy by origin")
+```
+
+The F value in table 7 is 96.60 with a p-value less than 0.0001, so we reject the null hypothesis that the three origins have the same mean fuel economy. Origin alone explains about 33% of the variation in miles per gallon. However, this is mostly because cars from Europe and Japan were much smaller: they averaged about 80 horsepower and 2200 to 2400 pounds, compared with about 119 horsepower and 3370 pounds for cars from the USA. Because origin mostly reflects how big and powerful the cars from each region were, it overlaps with the size and power variables our research question is about. We therefore left origin out of our models, which leaves six predictors: horsepower, weight, displacement, cylinders, acceleration and model year.
+
+\newpage
+
 # Modeling
 
-To answer our research question, we plan to use two models:
+We used two models to answer our research question: a multiple linear regression model and a random forest. In both models, mpg is the dependent variable and the independent variables are horsepower, weight, displacement, cylinders, acceleration and model year.
 
-1. Multiple linear regression. We will fit a model with mpg as the dependent variable and all seven predictors as the independent variables, with origin included as a dummy variable and usa as the baseline. We will use the coefficients and p-values to compare the importance of horsepower with weight, displacement and cylinders, and the adjusted R-squared to describe the overall fit. Since the four size and power variables tend to go up together, we will also calculate the variance inflation factor (VIF) for each predictor to check for multicollinearity.
+```{r echo=FALSE}
+# keep only the outcome and the six predictors used in the models
+model.df <- data.df[, c("mpg", "horsepower", "weight", "displacement",
+                        "cylinders", "acceleration", "model_year")]
+```
 
-2. Decision tree. We will fit a regression tree with the same dependent variable and predictors. A tree does not assume a straight-line relationship between the predictors and mpg, and its variable importance values give a second way to rank horsepower against the other size and power variables.
+## Hypothesis
 
-To compare how well the two models predict fuel economy for cars they have not seen, we will use repeated 10-fold cross validation and compare the average root mean squared error (RMSE) of each model.
+We made two hypotheses:
+
+1. Horsepower will have a significant negative effect on fuel economy, meaning cars with more horsepower will get fewer miles per gallon.
+2. Weight will be a more important predictor of fuel economy than horsepower.
+
+For hypothesis 1, we expect a more powerful engine to use more gas. For hypothesis 2, we think powerful cars get worse gas mileage because they are also bigger and heavier, so once weight is in the model, horsepower should not matter as much.
+
+## Model 1: Multiple Linear Regression
+
+Our first model is a multiple linear regression using all six predictors. Table 8 shows the coefficients, standard errors and p-values.
+
+```{r echo=FALSE}
+model1 <- lm(mpg ~ ., data = model.df)
+kable(summary(model1)$coefficients, digits = 4,
+      caption = "Summary of coefficients for model 1.")
+```
+
+The model has an adjusted R-squared of 0.81, so it explains about 81% of the variance in mpg. The F-statistic is 272.2 on 6 and 385 degrees of freedom with a p-value below 0.0001, so the model is significant overall.
+
+Only weight and model year are significant (both p < 0.001). Horsepower (p = 0.98), displacement (p = 0.30), cylinders (p = 0.32) and acceleration (p = 0.40) are not significant when the other predictors are constant. Since the predictors use different units (pounds, cubic inches, years), we can't compare the coefficients directly. Instead, we ranked them by the absolute value of their t values in table 9.
+
+```{r echo=FALSE}
+coefs <- summary(model1)$coefficients[-1, ]
+rank.df <- data.frame(Predictor = rownames(coefs),
+                      Category = ifelse(rownames(coefs) %in% c("horsepower", "weight",
+                                        "displacement", "cylinders"),
+                                        "size and power", "other vehicle"),
+                      Coefficient = coefs[, 1], t = coefs[, 3], p = coefs[, 4])
+rank.df <- rank.df[order(-abs(rank.df$t)), ]
+rank.df <- cbind(Rank = 1:nrow(rank.df), rank.df)
+kable(rank.df, digits = 4, row.names = FALSE,
+      col.names = c("Rank", "Predictor", "Category", "Coefficient", "t value", "p-value"),
+      caption = "Ranking of predictors' importance in model 1.")
+```
+
+Model year and weight are the two most important predictors. Each newer model year adds about 0.75 mpg, and every 1000 extra pounds lowers mpg by about 6.8, holding the other predictors constant. Horsepower is ranked last, and its coefficient is almost zero.
+
+Hypothesis 1 was not supported by model 1. Horsepower did not have a significant effect on mpg once the other predictors were included, even though figure 3 shows a strong negative relationship between the two. Instead hypothesis 2 was supported, since weight was much more important than horsepower.
+
+### Evaluation of Model 1 Fit
+
+The four size and power variables tend to increase together, so we calculated the variance inflation factor (VIF) for each predictor to check for multicollinearity.
+
+```{r echo=FALSE}
+kable(data.frame(VIF = vif(model1)), digits = 2,
+      caption = "VIF calculations for model 1.")
+```
+
+Displacement (19.64), weight (10.73) and cylinders (10.63) all have VIF values over 10, and horsepower (9.40) is close to 10. This shows strong multicollinearity between the size and power variables. Since these variables are so closely related, the model can't tell their effects apart very well, which increases their standard errors. This is probably a big reason why horsepower is not significant. We deal with this in the model selection section by using fewer predictors.
+
+Figure 10 shows the residuals vs. fitted values plot and the Q-Q plot for model 1.
+
+```{r echo=FALSE, fig.cap="Plot of residuals vs. fitted values and Q-Q plot for model 1.", fig.width=7, fig.height=3.5, fig.align="center"}
+par(mfrow = c(1, 2))
+plot(model1, which = 1)
+plot(model1, which = 2)
+```
+
+The residuals form a curve, staying above zero for low and high fitted values and below zero in the middle. This means the relationship between the predictors and mpg is probably not linear, which matches what we saw in figure 3. The residuals also spread out more as the fitted values get higher. In the Q-Q plot, the points move away from the line at the top, which fits with mpg being right-skewed in figure 1.
+
+We also ran a Breusch-Pagan test to check for non-constant variance (heteroscedasticity).
+
+```{r echo=FALSE}
+bp.test <- bptest(model1)
+kable(data.frame(bp.test$statistic, bp.test$parameter, bp.test$p.value),
+      digits = 4, row.names = FALSE, col.names = c("BP statistic", "df", "p-value"),
+      caption = "Breusch-Pagan test results.")
+```
+
+The p-value in table 11 is below 0.0001, so we reject the null hypothesis and conclude there is heteroscedasticity. This can make the standard errors and p-values unreliable, so we recalculated them using robust (HC3) standard errors, shown in table 12.
+
+```{r echo=FALSE}
+robust <- coeftest(model1, vcov = vcovHC(model1, type = "HC3"))
+kable(robust[, 1:4], digits = 4,
+      caption = "Summary of coefficients for heteroskedasticity-robust (HC3) standard errors calculations for model 1.")
+```
+
+The coefficients are the same and some standard errors changed, but weight and model year are still the only significant predictors at the 0.05 level. So the heteroscedasticity does not change our results. Our main concerns with model 1 are the multicollinearity between the size and power variables and the curved pattern in the residuals.
+
+## Model 2: Random Forest
+
+Our second model is a random forest with the same dependent variable and six predictors. A random forest builds many decision trees, each using a random sample of the cars and a random set of predictors at each split, and then averages their predictions. Since it is based on trees, it does not assume the relationships are linear. We used 500 trees with 2 predictors tried at each split.
+
+```{r echo=FALSE}
+RNGversion(r.version)
+set.seed(seed.val)
+model2 <- randomForest(mpg ~ ., data = model.df, importance = TRUE)
+rf.rsq <- 100 * model2$rsq[model2$ntree]
+rf.mse <- model2$mse[model2$ntree]
+```
+
+The random forest explained about `r round(rf.rsq, 2)`% of the variance in mpg, and its out-of-bag mean squared error was `r round(rf.mse, 2)`. The out-of-bag error is calculated using the cars that were left out of each tree, so it shows how well the model predicts cars it wasn't trained on.
+
+We used two measures of variable importance. The percent increase in MSE shows how much worse the predictions get when a predictor's values are randomly shuffled. The increase in Node Purity shows how much the splits on a predictor lower the error in the trees. For both measures, a higher value means the predictor is more important. Table 13 shows the values sorted by percent increase in MSE, and figure 11 plots them.
+
+```{r echo=FALSE}
+imp <- importance(model2)
+imp <- imp[order(-imp[, 1]), ]
+hp.rank <- which(rownames(imp) == "horsepower")
+wt.rank <- which(rownames(imp) == "weight")
+kable(imp, digits = 2, col.names = c("% Increase in MSE", "Increase in Node Purity"),
+      caption = "Variable importance for model 2.")
+```
+
+```{r echo=FALSE, fig.cap="Variable importance plot for model 2.", fig.width=7, fig.height=3.5, fig.align="center"}
+varImpPlot(model2, main = "")
+```
+
+Using percent increase in MSE, the most important predictor was `r rownames(imp)[1]`, followed by `r rownames(imp)[2]` and `r rownames(imp)[3]`. Horsepower ranked `r hp.rank` out of 6 and weight ranked `r wt.rank` out of 6.
+
+Model year was by far the most important predictor by percent increase in MSE (50.78), more than twice as high as any other predictor. Displacement (23.15) and weight (21.76) came next, with horsepower close behind in fourth (18.74). The increase in node purity ranked the predictors differently, with weight first (5604.14) and displacement second (5409.51), while horsepower was again fourth (4190.64). Unlike in model 1 where horsepower ranked last, the random forest found that horsepower helps predict mpg, but less so compared to weight and displacement.
+
+Model 2 partly supports hypothesis 1. Horsepower was useful for predicting mpg, but a random forest doesn't tell us whether the effect is positive or negative. We only know it's negative from figure 3. Model 2 supports hypothesis 2, because weight ranked higher than horsepower on both importance measures, though only by a little on percent increase in MSE (21.76 vs. 18.74).
+
+## Comparison of Models 1 and 2
+
+The random forest explained about `r round(rf.rsq, 2)`% of the variance in mpg, compared to an adjusted R-squared of 0.81 for the linear regression model.
+
+The random forest fit the data better than the linear regression model. It explained about 87.89% of the variance in mpg, compared with an adjusted R-squared of 0.81 for model 1. Its out-of-bag mean squared error was 7.36, while the mean squared error of model 1 was 11.59. The random forest's error is also calculated on cars it was not trained on, while model 1's error is calculated on the same cars it was fitted to, so the random forest did better even with a harder test. This makes sense because the random forest does not assume a straight-line relationship, and we were shown curved patterns in both figure 3 and the residuals of model 1.
+
+The two models ranked horsepower very differently. In model 1, horsepower ranked last and was not significant, but in the random forest it ranked fourth out of six by both importance measures. We think this is because of the multicollinearity in model 1, which makes it hard for the linear model to separate the effect of horsepower from weight, displacement and cylinders. Both models agreed that model year and weight are among the most important predictors.
+
+Together, the two models give mixed support for hypothesis 1. Horsepower has a strong negative relationship with mpg on its own (figure 3), and the random forest found it to be a useful predictor, but the linear model found no significant effect once the other predictors were included. Hypothesis 2 was supported by both models, since weight was more important than horsepower in each one.
+
+## Model Selection
+
 
 # References
 
 [1] Quinlan, R. (1993). Auto MPG [Data set]. UCI Machine Learning Repository. https://archive.ics.uci.edu/dataset/9/auto+mpg
+
+[2] U.S. Department of Energy. (2015). Fact #870: Corporate Average Fuel Economy Progress, 1978–2014. https://www.energy.gov/cmei/vehicles/fact-870-april-27-2015-corporate-average-fuel-economy-progress-1978-2014
